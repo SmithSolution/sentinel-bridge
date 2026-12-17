@@ -1,0 +1,45 @@
+name: Extension CI & Security Gate
+
+on:
+  push:
+    branches: [ main, 'hardening/**' ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  test-and-audit:
+    name: Lint, Test, Audit & Secret Scan
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/extension
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+          cache-dependency-path: apps/extension/package-lock.json
+
+      - name: Install Pinned Dependencies
+        run: npm ci
+
+      - name: Code Quality & Lint
+        run: npm run lint
+
+      - name: Security Vulnerability Audit
+        run: npm audit --audit-level=high
+
+      - name: Unit & Security Tests
+        run: npm test
+
+      - name: Secret Scanning (Gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
