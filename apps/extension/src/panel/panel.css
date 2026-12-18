@@ -246,6 +246,18 @@ html, body {
   color: var(--text-primary);
 }
 
+.theme-toggle-btn .icon-moon {
+  display: none;
+}
+
+body.light-theme .theme-toggle-btn .icon-sun {
+  display: none;
+}
+
+body.light-theme .theme-toggle-btn .icon-moon {
+  display: block;
+}
+
 /* Tab Navigation */
 .tab-nav {
   display: flex;
@@ -488,7 +500,8 @@ html, body {
 }
 
 .btn:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
+  filter: grayscale(0.25);
   cursor: not-allowed;
 }
 

@@ -101,6 +101,7 @@ async function init() {
   initTheme();
   initTabs();
   initEventListeners();
+  updateExecuteBtn();
   await refreshActiveTab();
   await syncStateWithWorker();
   await loadSettings();
@@ -118,10 +119,20 @@ function initTheme() {
     document.body.classList.add('light-theme');
   }
 
+  const updateThemeTitle = () => {
+    const isLight = document.body.classList.contains('light-theme');
+    if (elements.themeToggle) {
+      elements.themeToggle.title = isLight ? 'Switch to Dark Theme' : 'Switch to Light Theme';
+      elements.themeToggle.setAttribute('aria-label', elements.themeToggle.title);
+    }
+  };
+  updateThemeTitle();
+
   elements.themeToggle?.addEventListener('click', () => {
     document.body.classList.toggle('light-theme');
     const isLight = document.body.classList.contains('light-theme');
     localStorage.setItem('sentinel_theme', isLight ? 'light' : 'dark');
+    updateThemeTitle();
     showToast(isLight ? 'Light theme activated' : 'Dark theme activated', 'info');
   });
 }
@@ -222,6 +233,16 @@ async function syncStateWithWorker() {
   }
 }
 
+function setArmLabelStatus(label, colorVar = null) {
+  if (!elements.armLabel) return;
+  const strong = document.createElement('strong');
+  strong.textContent = label;
+  if (colorVar) {
+    strong.style.color = colorVar;
+  }
+  elements.armLabel.replaceChildren(document.createTextNode('Status: '), strong);
+}
+
 /**
  * Update Header Status Pill
  */
@@ -230,7 +251,7 @@ function renderStatus() {
     updateStatusPill('locked', 'LOCKED (KILL)');
     elements.btnToggleArm.disabled = true;
     elements.btnToggleArm.textContent = 'Kill Engaged';
-    elements.armLabel.innerHTML = 'Status: <strong style="color:var(--accent-danger)">LOCKED</strong>';
+    setArmLabelStatus('LOCKED', 'var(--accent-danger)');
     elements.armCountdown.style.display = 'none';
     return;
   }
@@ -242,14 +263,14 @@ function renderStatus() {
     updateStatusPill('armed', 'ARMED');
     elements.btnToggleArm.classList.add('armed');
     elements.btnToggleArm.textContent = 'Disarm';
-    elements.armLabel.innerHTML = 'Status: <strong style="color:var(--accent-warning)">ARMED</strong>';
+    setArmLabelStatus('ARMED', 'var(--accent-warning)');
     elements.armCountdown.style.display = 'inline-flex';
   } else {
     localState.armed = false;
     updateStatusPill('disarmed', 'DISARMED');
     elements.btnToggleArm.classList.remove('armed');
     elements.btnToggleArm.textContent = 'Arm Operator (5m)';
-    elements.armLabel.innerHTML = 'Status: <strong>Disarmed</strong>';
+    setArmLabelStatus('Disarmed');
     elements.armCountdown.style.display = 'none';
   }
 }
@@ -500,9 +521,8 @@ function renderScanResults(data) {
     elements.metricSecrets.textContent = findings.secretRedactions || 0;
   }
 
-  // Render Diff Output safely with pinned DOMPurify
+  // Render Diff Output safely with pinned DOMPurify (RETURN_DOM_FRAGMENT, no innerHTML)
   if (elements.scanDiffOutput) {
-    let diffMarkup = '';
     if (data.delimitedText) {
       const escaped = data.delimitedText
         .replace(/&/g, '&amp;')
@@ -516,11 +536,13 @@ function renderScanResults(data) {
         .replace(/⟦UNTRUSTED_PAGE_DATA⟧/g, '<span style="color:#f59e0b;font-weight:bold;">⟦UNTRUSTED_PAGE_DATA⟧</span>')
         .replace(/⟦\/UNTRUSTED_PAGE_DATA⟧/g, '<span style="color:#f59e0b;font-weight:bold;">⟦/UNTRUSTED_PAGE_DATA⟧</span>');
       
-      diffMarkup = DOMPurify.sanitize(highlighted);
+      const fragment = DOMPurify.sanitize(highlighted, { RETURN_DOM_FRAGMENT: true });
+      elements.scanDiffOutput.replaceChildren(fragment);
     } else {
-      diffMarkup = '<em>Clean content. No injections detected.</em>';
+      const em = document.createElement('em');
+      em.textContent = 'Clean content. No injections detected.';
+      elements.scanDiffOutput.replaceChildren(em);
     }
-    elements.scanDiffOutput.innerHTML = diffMarkup;
   }
 }
 
@@ -566,7 +588,7 @@ async function loadAuditLogs() {
 
 function renderAuditTable() {
   if (!elements.auditTbody) return;
-  elements.auditTbody.innerHTML = '';
+  elements.auditTbody.replaceChildren();
 
   const filter = elements.auditFilterSelect.value;
   const filtered = localState.cachedLogs.filter((entry) => {
