@@ -13,7 +13,7 @@ test('manifest.json is valid MV3 with least-privilege permissions and strict CSP
 
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '1.2.1');
+  assert.equal(manifest.version, '1.2.2');
 
   assert.ok(Array.isArray(manifest.permissions), 'permissions must be an array');
   assert.ok(manifest.permissions.includes('storage'), 'permissions must include storage');
