@@ -10,6 +10,8 @@ permissions:
 jobs:
   dependency-review:
     name: Dependency Review
+    # Requires Dependency graph and GitHub Advanced Security on private repos.
+    if: github.event.repository.visibility == 'public' || vars.ENABLE_GHAS == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
