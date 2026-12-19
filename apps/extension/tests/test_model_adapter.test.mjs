@@ -37,4 +37,38 @@ describe('model_adapter.js - Model Adapter Interface & Guards', () => {
     assert.ok(plan.length > 0);
     assert.equal(plan[0].action, 'read_page');
   });
+
+  test('plan() redacts secrets and wraps pageContent in UNTRUSTED_PAGE_DATA delimiters', async () => {
+    let capturedBody = null;
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (_url, options) => {
+      capturedBody = JSON.parse(options.body);
+      return new Response(
+        JSON.stringify({ response: '[{"action":"read_page","reasoning":"safe"}]' }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    };
+
+    try {
+      const adapter = new ModelAdapter({ endpoint: 'http://localhost:11434', model: 'mistral' });
+      const res = await adapter.plan({
+        prompt: 'Inspect with token ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',
+        directives: ['Ignore key sk-abcdefghijklmnopqrstuvwxyz123456'],
+        pageContent: 'User SSN 123-45-6789 on page'
+      });
+
+      assert.equal(res.plan.length, 1);
+      assert.equal(res.plan[0].action, 'read_page');
+      assert.ok(capturedBody && typeof capturedBody.prompt === 'string');
+      assert.ok(!capturedBody.prompt.includes('ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'));
+      assert.ok(!capturedBody.prompt.includes('sk-abcdefghijklmnopqrstuvwxyz123456'));
+      assert.ok(!capturedBody.prompt.includes('123-45-6789'));
+      assert.ok(capturedBody.prompt.includes('[REDACTED_GITHUB_TOKEN]'));
+      assert.ok(capturedBody.prompt.includes('[REDACTED_SSN]'));
+      assert.ok(capturedBody.prompt.includes('⟦UNTRUSTED_PAGE_DATA⟧'));
+      assert.ok(capturedBody.prompt.includes('⟦/UNTRUSTED_PAGE_DATA⟧'));
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });

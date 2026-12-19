@@ -7,8 +7,8 @@ let pendingMutationCount = 0;
 
 // Listen for data extraction requests from the service worker
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  // Validate sender extension ID
-  if (sender && sender.id && sender.id !== chrome.runtime.id) {
+  // Validate sender extension ID (fail closed if sender or sender.id is missing)
+  if (!sender || sender.id !== chrome.runtime.id) {
     sendResponse({ error: 'Unauthorized sender' });
     return false;
   }

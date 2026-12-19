@@ -1,14 +1,25 @@
 // Sentinel Operator Bridge - Bounded Action Loop
 // Enforces max steps, max duration, step-by-step approval, and dry-run execution safety
 
-import { isOperatorArmed, DANGEROUS_ACTION_COMMANDS } from './security.js';
+import {
+  isOperatorArmed,
+  ALLOWED_OPERATOR_COMMANDS,
+  DANGEROUS_ACTION_COMMANDS
+} from './security.js';
 import { appendAuditLog } from './audit_log.js';
+
+function clampInt(value, min, max, fallback) {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(num)));
+}
 
 export class ActionLoop {
   constructor(config = {}) {
-    this.maxSteps = Number(config.maxSteps) || 10;
-    this.maxDurationMs = Number(config.maxDurationMs) || 60000;
+    this.maxSteps = clampInt(config.maxSteps, 1, 50, 10);
+    this.maxDurationMs = clampInt(config.maxDurationMs, 1000, 300000, 60000);
     this.stepApproval = config.stepApproval !== undefined ? Boolean(config.stepApproval) : true;
+    this.explicitConfirmation = Boolean(config.explicitConfirmation);
     this.dryRun = Boolean(config.dryRun);
     this.executor = config.executor || null; // async (action, target, tabId) => result
     this.requestApproval = config.requestApproval || null; // async (action, target) => boolean
@@ -22,7 +33,7 @@ export class ActionLoop {
    * @returns {Promise<{ status: string, executedSteps: number, results: Array<any>, error?: string }>}
    */
   async run(plan = [], context = {}) {
-    const { state, tabId, signal, onStepUpdate } = context;
+    const { state, tabId, signal, onStepUpdate, confirmation } = context;
     const startTime = Date.now();
     const results = [];
     let stepCount = 0;
@@ -32,6 +43,27 @@ export class ActionLoop {
     }
 
     for (const step of plan) {
+      // 0. Validate step structure and action allowlist
+      const actionName = step && typeof step.action === 'string' ? step.action.trim() : '';
+      const isAllowedAction = Boolean(
+        actionName &&
+        (ALLOWED_OPERATOR_COMMANDS.has(actionName) || DANGEROUS_ACTION_COMMANDS.has(actionName))
+      );
+      if (!isAllowedAction) {
+        await appendAuditLog({
+          command: actionName || 'malformed_step',
+          source: 'action_loop',
+          decision: 'DENIED',
+          details: `Rejected malformed or unlisted action '${actionName || 'unknown'}'`
+        });
+        return {
+          status: 'INVALID_ACTION',
+          executedSteps: stepCount,
+          results,
+          error: `Action '${actionName || 'unknown'}' is malformed or not in allowlist`
+        };
+      }
+
       // 1. Check Kill Switch
       if (state?.killSwitch || signal?.aborted) {
         await appendAuditLog({
@@ -81,10 +113,10 @@ export class ActionLoop {
       }
 
       // 4. Check Operator Armed Status for Dangerous Actions
-      const isDangerous = DANGEROUS_ACTION_COMMANDS.has(step.action);
+      const isDangerous = DANGEROUS_ACTION_COMMANDS.has(actionName);
       if (isDangerous && !isOperatorArmed(state)) {
         await appendAuditLog({
-          command: step.action,
+          command: actionName,
           source: 'action_loop',
           decision: 'DENIED',
           details: 'Action loop encountered dangerous action while operator is disarmed'
@@ -93,7 +125,7 @@ export class ActionLoop {
           status: 'DISARMED_HALT',
           executedSteps: stepCount,
           results,
-          error: `Operator is disarmed. Cannot execute action '${step.action}'`
+          error: `Operator is disarmed. Cannot execute action '${actionName}'`
         };
       }
 
@@ -101,7 +133,7 @@ export class ActionLoop {
       if (this.dryRun) {
         const simResult = {
           step: stepCount + 1,
-          action: step.action,
+          action: actionName,
           target: step.target,
           reasoning: step.reasoning,
           simulated: true,
@@ -109,23 +141,37 @@ export class ActionLoop {
         };
         results.push(simResult);
         await appendAuditLog({
-          command: step.action,
+          command: actionName,
           source: 'action_loop_dry_run',
           decision: 'ALLOWED',
-          details: `[SIMULATED] Would execute '${step.action}' on ${JSON.stringify(step.target)}`
+          details: `[SIMULATED] Would execute '${actionName}' on ${JSON.stringify(step.target)}`
         });
         if (onStepUpdate) onStepUpdate(simResult);
         stepCount++;
         continue;
       }
 
-      // 6. Step-by-Step Approval Mode
-      if (this.stepApproval && isDangerous) {
-        if (this.requestApproval) {
-          const approved = await this.requestApproval(step.action, step.target);
+      // 6. Step-by-Step Approval Mode (fail closed if missing callback or missing explicit confirmation)
+      if (isDangerous) {
+        if (this.stepApproval) {
+          if (typeof this.requestApproval !== 'function') {
+            await appendAuditLog({
+              command: actionName,
+              source: 'action_loop',
+              decision: 'DENIED',
+              details: 'Step-by-step approval required but no approval callback is configured'
+            });
+            return {
+              status: 'APPROVAL_REQUIRED',
+              executedSteps: stepCount,
+              results,
+              error: `Action '${actionName}' requires operator confirmation`
+            };
+          }
+          const approved = await this.requestApproval(actionName, step.target);
           if (!approved) {
             await appendAuditLog({
-              command: step.action,
+              command: actionName,
               source: 'action_loop',
               decision: 'DENIED',
               details: 'Step rejected by operator during step-by-step approval'
@@ -134,9 +180,22 @@ export class ActionLoop {
               status: 'REJECTED_BY_OPERATOR',
               executedSteps: stepCount,
               results,
-              error: `Action '${step.action}' was rejected by operator`
+              error: `Action '${actionName}' was rejected by operator`
             };
           }
+        } else if (!this.explicitConfirmation && !confirmation) {
+          await appendAuditLog({
+            command: actionName,
+            source: 'action_loop',
+            decision: 'DENIED',
+            details: 'Dangerous action blocked: stepApproval disabled without explicit operator confirmation'
+          });
+          return {
+            status: 'APPROVAL_REQUIRED',
+            executedSteps: stepCount,
+            results,
+            error: `Action '${actionName}' requires explicit operator confirmation`
+          };
         }
       }
 

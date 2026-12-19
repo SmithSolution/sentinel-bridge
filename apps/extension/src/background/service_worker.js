@@ -377,13 +377,13 @@ async function handleOperatorMessage(message, sender, sendResponse) {
   }
 
   // Execute standard operator commands
-  await executeCommand(command, data, tabId, sendResponse);
+  await executeCommand(command, data, tabId, sendResponse, confirmation);
 }
 
 /**
  * Executes allowlisted operator command
  */
-async function executeCommand(command, data, requestedTabId, sendResponse) {
+async function executeCommand(command, data, requestedTabId, sendResponse, confirmation = false) {
   try {
     switch (command) {
       case 'read_page': {
@@ -572,12 +572,13 @@ async function executeCommand(command, data, requestedTabId, sendResponse) {
           maxDurationMs,
           dryRun,
           stepApproval,
+          explicitConfirmation: Boolean(confirmation),
           executor: async (action, target, tabId) => {
             return new Promise((resolve, reject) => {
               executeCommand(action, target, tabId, (res) => {
                 if (res?.error) reject(new Error(res.error));
                 else resolve(res);
-              });
+              }, Boolean(confirmation));
             });
           }
         });
@@ -585,7 +586,8 @@ async function executeCommand(command, data, requestedTabId, sendResponse) {
         const loopResult = await loop.run(plan, {
           state,
           tabId: requestedTabId,
-          signal: activeController.signal
+          signal: activeController.signal,
+          confirmation: Boolean(confirmation)
         });
 
         sendResponse({ success: true, ...loopResult });

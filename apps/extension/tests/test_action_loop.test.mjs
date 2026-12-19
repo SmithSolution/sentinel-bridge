@@ -27,9 +27,9 @@ describe('action_loop.js - Bounded Action Loop & Safety Guards', () => {
 
   test('respects maxDurationMs bound and times out', async () => {
     const loop = new ActionLoop({
-      maxDurationMs: 10, // 10ms
+      maxDurationMs: 1000, // Minimum clamped duration (1s)
       executor: async () => {
-        await new Promise(r => setTimeout(r, 20));
+        await new Promise(r => setTimeout(r, 1050));
         return { success: true };
       }
     });
@@ -107,5 +107,67 @@ describe('action_loop.js - Bounded Action Loop & Safety Guards', () => {
     assert.equal(approvalRequested, true);
     assert.equal(res.status, 'REJECTED_BY_OPERATOR');
     assert.ok(res.error.includes('rejected by operator'));
+  });
+
+  test('fails closed with APPROVAL_REQUIRED when stepApproval is true and requestApproval is omitted', async () => {
+    let executed = false;
+    const loop = new ActionLoop({
+      stepApproval: true,
+      executor: async () => { executed = true; return { success: true }; }
+    });
+
+    const res = await loop.run(
+      [{ action: 'click', target: '#buy-now' }],
+      { state: { armed: true, armedUntil: Date.now() + 60000 } }
+    );
+
+    assert.equal(executed, false);
+    assert.equal(res.status, 'APPROVAL_REQUIRED');
+    assert.equal(res.executedSteps, 0);
+  });
+
+  test('fails closed with APPROVAL_REQUIRED when stepApproval is false without explicit confirmation', async () => {
+    let executed = false;
+    const loop = new ActionLoop({
+      stepApproval: false,
+      executor: async () => { executed = true; return { success: true }; }
+    });
+
+    const res = await loop.run(
+      [{ action: 'navigate', target: 'https://example.com' }],
+      { state: { armed: true, armedUntil: Date.now() + 60000 } }
+    );
+
+    assert.equal(executed, false);
+    assert.equal(res.status, 'APPROVAL_REQUIRED');
+  });
+
+  test('rejects malformed or unlisted step.action with INVALID_ACTION', async () => {
+    let executed = false;
+    const loop = new ActionLoop({
+      executor: async () => { executed = true; return { success: true }; }
+    });
+
+    const malformed = await loop.run([{ target: '#x' }], { state: { armed: true, armedUntil: Date.now() + 60000 } });
+    assert.equal(malformed.status, 'INVALID_ACTION');
+    assert.equal(executed, false);
+
+    const unlisted = await loop.run([{ action: 'eval_arbitrary' }], { state: { armed: true, armedUntil: Date.now() + 60000 } });
+    assert.equal(unlisted.status, 'INVALID_ACTION');
+    assert.equal(executed, false);
+  });
+
+  test('clamps out-of-range and non-finite maxSteps and maxDurationMs', () => {
+    const tooHigh = new ActionLoop({ maxSteps: 999, maxDurationMs: 9999999 });
+    assert.equal(tooHigh.maxSteps, 50);
+    assert.equal(tooHigh.maxDurationMs, 300000);
+
+    const tooLow = new ActionLoop({ maxSteps: 0, maxDurationMs: 5 });
+    assert.equal(tooLow.maxSteps, 10); // non-positive falls back to default 10
+    assert.equal(tooLow.maxDurationMs, 1000); // clamped to min 1000ms
+
+    const badNums = new ActionLoop({ maxSteps: NaN, maxDurationMs: Infinity });
+    assert.equal(badNums.maxSteps, 10);
+    assert.equal(badNums.maxDurationMs, 60000);
   });
 });
