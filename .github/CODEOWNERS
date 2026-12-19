@@ -1,0 +1,10 @@
+# Repository ownership and required security review.
+# Replace or supplement the individual owner with a company team when available.
+* @sashasmith-syber
+
+# Release, automation, and security-sensitive files.
+/.github/ @sashasmith-syber
+/apps/extension/src/lib/ @sashasmith-syber
+/apps/extension/src/background/ @sashasmith-syber
+/apps/extension/manifest.json @sashasmith-syber
+/SECURITY.md @sashasmith-syber

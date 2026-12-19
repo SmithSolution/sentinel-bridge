@@ -1,0 +1,101 @@
+name: Extension Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: extension-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    name: Package and Attest Extension
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install locked workspace dependencies
+        run: npm ci
+      - name: Verify extension
+        run: |
+          npm run lint
+          npm test
+          node -e "const m=require('./apps/extension/manifest.json'); if(m.manifest_version!==3) throw new Error('MV3 required')"
+      - name: Verify tag matches manifest version
+        if: github.event_name == 'push'
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          manifest_version="$(node -p "require('./apps/extension/manifest.json').version")"
+          test "${REF_NAME#v}" = "${manifest_version}"
+      - name: Build deterministic store ZIP
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./apps/extension/manifest.json').version")"
+          stage="apps/extension/dist/package"
+          archive="apps/extension/dist/sentinel-bridge-${version}.zip"
+          epoch="$(git log -1 --pretty=%ct)"
+          rm -rf apps/extension/dist
+          mkdir -p "${stage}"
+          cp apps/extension/manifest.json apps/extension/README.md apps/extension/CHANGELOG.md "${stage}/"
+          cp -R apps/extension/src apps/extension/icons "${stage}/"
+          cp LICENSE "${stage}/LICENSE.txt"
+          find "${stage}" -exec touch -h -d "@${epoch}" {} +
+          cd "${stage}"
+          find . -type f -print0 | sort -z | xargs -0 zip -X -q "../sentinel-bridge-${version}.zip"
+          cd ../../..
+          sha256sum "${archive}" > "${archive}.sha256"
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: apps/extension/dist/*.zip
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: sentinel-extension
+          path: |
+            apps/extension/dist/*.zip
+            apps/extension/dist/*.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Publish GitHub Release
+    if: github.event_name == 'push'
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified artifacts
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: sentinel-extension
+          path: dist
+      - name: Verify checksums
+        working-directory: dist
+        run: sha256sum --check *.sha256
+      - name: Create immutable GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "${{ github.ref_name }}" dist/*.zip dist/*.sha256 --generate-notes --verify-tag
