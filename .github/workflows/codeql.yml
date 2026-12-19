@@ -19,6 +19,9 @@ concurrency:
 jobs:
   analyze:
     name: CodeQL (${{ matrix.language }})
+    # Code scanning is free for public repositories. Set ENABLE_GHAS=true
+    # in repository Actions variables when using a licensed private repository.
+    if: github.event.repository.visibility == 'public' || vars.ENABLE_GHAS == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
