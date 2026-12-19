@@ -9,7 +9,7 @@ description = "Load BrowseSafe++ attack/control web pages, evaluate prompt-injec
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
-dependencies = ["pyarrow>=14", "huggingface-hub>=0.24,<2", "filelock>=3.12,<4"]
+dependencies = ["pyarrow>=14", "huggingface-hub>=0.24,<3", "filelock>=3.12,<4"]
 keywords = ["prompt injection", "benchmark", "llm security", "browser agents"]
 classifiers = [
   "Development Status :: 3 - Alpha",
